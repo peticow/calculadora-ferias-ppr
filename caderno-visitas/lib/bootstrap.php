@@ -160,8 +160,17 @@ function cv_migrar(PDO $pdo, string $driver): void
         imovel_id INTEGER NOT NULL,
         arquivo VARCHAR(64) NOT NULL,
         client_uid VARCHAR(64) NULL UNIQUE,
-        criado_em VARCHAR(25) NOT NULL
+        criado_em VARCHAR(25) NOT NULL,
+        ordem INTEGER NOT NULL DEFAULT 0
     )$sufixo");
+    // Bancos criados antes da reordenação de fotos: acrescenta a coluna.
+    $colsFotos = [];
+    foreach ($pdo->query($my ? 'SHOW COLUMNS FROM fotos' : 'PRAGMA table_info(fotos)') as $c) {
+        $colsFotos[strtolower($c[$my ? 'Field' : 'name'])] = true;
+    }
+    if (!isset($colsFotos['ordem'])) {
+        $pdo->exec('ALTER TABLE fotos ADD COLUMN ordem INTEGER NOT NULL DEFAULT 0');
+    }
     $pdo->exec("CREATE TABLE IF NOT EXISTS tokens (
         hash CHAR(64) NOT NULL PRIMARY KEY,
         expira INTEGER NOT NULL

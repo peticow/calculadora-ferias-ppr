@@ -122,7 +122,7 @@ function fotos_de(array $ids): array
         return [];
     }
     $marc = implode(',', array_fill(0, count($ids), '?'));
-    $st = db()->prepare("SELECT id, imovel_id, arquivo FROM fotos WHERE imovel_id IN ($marc) ORDER BY id");
+    $st = db()->prepare("SELECT id, imovel_id, arquivo FROM fotos WHERE imovel_id IN ($marc) ORDER BY ordem, id");
     $st->execute($ids);
     $por = [];
     foreach ($st as $f) {
@@ -355,8 +355,8 @@ function receber_foto(int $imovelId): array
         }
     }
     @chmod("$dir/$arquivo", 0644);
-    $pdo->prepare('INSERT INTO fotos (imovel_id, arquivo, client_uid, criado_em) VALUES (?, ?, ?, ?)')
-        ->execute([$imovelId, $arquivo, $uid !== '' ? $uid : null, cv_agora()]);
+    $pdo->prepare('INSERT INTO fotos (imovel_id, arquivo, client_uid, criado_em, ordem) VALUES (?, ?, ?, ?, ?)')
+        ->execute([$imovelId, $arquivo, $uid !== '' ? $uid : null, cv_agora(), proxima_ordem_foto($imovelId)]);
     return ['id' => (int)$pdo->lastInsertId(), 'url' => "uploads/$arquivo", 'tipo' => 'foto'];
 }
 
@@ -426,9 +426,44 @@ function receber_parte_video(int $imovelId): array
         throw new RuntimeException('Não consegui gravar o vídeo no servidor.');
     }
     @chmod(CV_ROOT . "/uploads/$arquivo", 0644);
-    $pdo->prepare('INSERT INTO fotos (imovel_id, arquivo, client_uid, criado_em) VALUES (?, ?, ?, ?)')
-        ->execute([$imovelId, $arquivo, $uid, cv_agora()]);
+    $pdo->prepare('INSERT INTO fotos (imovel_id, arquivo, client_uid, criado_em, ordem) VALUES (?, ?, ?, ?, ?)')
+        ->execute([$imovelId, $arquivo, $uid, cv_agora(), proxima_ordem_foto($imovelId)]);
     return ['pronto' => true, 'foto' => ['id' => (int)$pdo->lastInsertId(), 'url' => "uploads/$arquivo", 'tipo' => 'video']];
+}
+
+function proxima_ordem_foto(int $imovelId): int
+{
+    $st = db()->prepare('SELECT COALESCE(MAX(ordem), 0) + 1 FROM fotos WHERE imovel_id = ?');
+    $st->execute([$imovelId]);
+    return (int)$st->fetchColumn();
+}
+
+/** Grava a ordem das fotos/vídeos de um imóvel. Ids fora da lista vão para o fim. */
+function ordenar_fotos(int $imovelId, array $ids): void
+{
+    buscar($imovelId);
+    $pdo = db();
+    $st = $pdo->prepare('SELECT id FROM fotos WHERE imovel_id = ? ORDER BY ordem, id');
+    $st->execute([$imovelId]);
+    $existentes = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+    $pedido = [];
+    foreach ($ids as $i) {
+        $i = (int)$i;
+        if (in_array($i, $existentes, true) && !in_array($i, $pedido, true)) {
+            $pedido[] = $i;
+        }
+    }
+    foreach ($existentes as $i) {
+        if (!in_array($i, $pedido, true)) {
+            $pedido[] = $i;
+        }
+    }
+    $pdo->beginTransaction();
+    $up = $pdo->prepare('UPDATE fotos SET ordem = ? WHERE id = ? AND imovel_id = ?');
+    foreach ($pedido as $pos => $i) {
+        $up->execute([$pos + 1, $i, $imovelId]);
+    }
+    $pdo->commit();
 }
 
 function excluir_foto(int $fotoId): void
@@ -551,6 +586,13 @@ switch (true) {
         cv_json(['foto' => receber_foto($id)], 201);
     case $recurso === 'imoveis' && $id !== null && $acao === 'video' && $metodo === 'POST':
         cv_json(receber_parte_video($id));
+    case $recurso === 'imoveis' && $id !== null && $acao === 'ordem-fotos' && $metodo === 'POST':
+        $ids = corpo()['ids'] ?? null;
+        if (!is_array($ids)) {
+            cv_erro('Lista de ordem inválida.');
+        }
+        ordenar_fotos($id, $ids);
+        cv_json(['imovel' => buscar($id)]);
     case $recurso === 'imoveis' && $id !== null && $acao === 'capa' && $metodo === 'POST':
         $fotoId = (int)(corpo()['foto_id'] ?? 0);
         $st = db()->prepare('SELECT arquivo FROM fotos WHERE id = ? AND imovel_id = ?');

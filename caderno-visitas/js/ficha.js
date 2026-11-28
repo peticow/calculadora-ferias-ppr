@@ -393,8 +393,15 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
   // ── Fotos ──
   const urlsLocais = new Map();
   let itensGaleria = [];
+  let arrastandoGaleria = false;
+  let redesenharDepois = false;
+  let bloquearCliqueAte = 0;
 
   async function desenharGaleria() {
+    if (arrastandoGaleria) {
+      redesenharDepois = true; // não mexe na galeria no meio de um arraste
+      return;
+    }
     const fila = (await listarFila()).filter((i) => (id ? i.imovel_id === id : !i.imovel_id));
     const doServidor = (im?.fotos || []).map((f) => ({
       tipo: 'servidor', id: f.id, url: f.url, video: f.tipo === 'video', capa: f.id === im.capa_foto_id,
@@ -414,7 +421,8 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
         const midia = f.video
           ? `<video src="${esc(f.url)}#t=0.1" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true">▶</span>`
           : `<img src="${esc(f.url)}" alt="" loading="lazy">`;
-        return `<button type="button" class="miniatura" data-i="${i}" aria-label="Ver ${f.video ? 'vídeo' : 'foto'} ${i + 1}">
+        const arrastavel = f.tipo === 'servidor' ? ` arrastavel" data-id="${f.id}` : '';
+        return `<button type="button" class="miniatura${arrastavel}" data-i="${i}" aria-label="Ver ${f.video ? 'vídeo' : 'foto'} ${i + 1}">
           ${midia}
           ${f.capa ? '<span class="selo capa">Capa</span>' : ''}
           ${f.tipo === 'pendente' ? `<span class="selo pend">${!id ? 'envia ao salvar' : pct != null ? `enviando ${pct}%` : 'pendente'}</span>` : ''}
@@ -426,14 +434,66 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
     const nFot = itensGaleria.length - nVid;
     const partes = [nFot && `${nFot} foto${nFot > 1 ? 's' : ''}`, nVid && `${nVid} vídeo${nVid > 1 ? 's' : ''}`].filter(Boolean);
     $('#status-fotos').textContent = itensGaleria.length
-      ? `${partes.join(' e ')}${nPend ? ` · ${nPend} aguardando envio` : ''} · toque para ampliar`
+      ? `${partes.join(' e ')}${nPend ? ` · ${nPend} aguardando envio` : ''} · toque para ampliar` +
+        (doServidor.length > 1 ? ' · segure e arraste para mudar a ordem' : '')
       : '';
   }
 
   $('#galeria').addEventListener('click', (e) => {
+    if (Date.now() < bloquearCliqueAte) return; // o toque que terminou um arraste não abre a foto
     const b = e.target.closest('.miniatura');
     if (b) abrirVisor(Number(b.dataset.i));
   });
+  $('#galeria').addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // ── Reordenar fotos e vídeos: segurar e arrastar ──
+  async function salvarOrdemFotos(ids) {
+    const anterior = im.fotos;
+    const porId = new Map(im.fotos.map((f) => [f.id, f]));
+    im.fotos = [...ids.map((i) => porId.get(i)).filter(Boolean), ...im.fotos.filter((f) => !ids.includes(f.id))];
+    recalcularCapa();
+    substituirImovel(im);
+    desenharGaleria();
+    try {
+      im = (await api(`imoveis/${id}/ordem-fotos`, { metodo: 'POST', corpo: { ids } })).imovel;
+      substituirImovel(im);
+      desenharGaleria();
+    } catch (e) {
+      im.fotos = anterior;
+      recalcularCapa();
+      substituirImovel(im);
+      desenharGaleria();
+      toast(e.status === 0 ? 'Sem conexão — a nova ordem não foi salva.' : e.message, 'erro');
+    }
+  }
+  const sortGaleria = window.Sortable
+    ? Sortable.create($('#galeria'), {
+        draggable: '.miniatura.arrastavel',
+        delay: 350, // segurar ~meio segundo antes de arrastar (o toque rápido abre a foto)
+        delayOnTouchOnly: true,
+        touchStartThreshold: 8, // mexeu o dedo antes disso = rolagem da página, não arraste
+        forceFallback: true,
+        fallbackTolerance: 3,
+        animation: 160,
+        ghostClass: 'fantasma',
+        chosenClass: 'escolhido-foto',
+        onChoose: () => navigator.vibrate?.(25),
+        onStart: () => {
+          arrastandoGaleria = true;
+        },
+        onEnd: (ev) => {
+          arrastandoGaleria = false;
+          bloquearCliqueAte = Date.now() + 400;
+          if (ev.oldIndex !== ev.newIndex) {
+            redesenharDepois = false;
+            salvarOrdemFotos($$('#galeria .miniatura.arrastavel').map((el) => Number(el.dataset.id)));
+          } else if (redesenharDepois) {
+            redesenharDepois = false;
+            desenharGaleria();
+          }
+        },
+      })
+    : null;
 
   async function receberArquivos(lista) {
     const ehVideo = (f) => f.type.startsWith('video/') || /\.(mp4|mov|webm|3gp|m4v)$/i.test(f.name);
@@ -789,6 +849,7 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
   if (id) enviarPendentes();
 
   return () => {
+    sortGaleria?.destroy();
     window.removeEventListener('popstate', aoVoltar);
     salvarRascunhoJa();
     pararDitado();
