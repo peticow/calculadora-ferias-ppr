@@ -42,6 +42,15 @@ export function opcoesNota(item) {
   return [...new Set([...negativas, 0, 1, 2, 3, 4, 5])].sort((a, b) => a - b);
 }
 
+// Bônus fora da escala de notas: pontos somados direto ao total.
+const BONUS = [
+  {
+    item: 'ar_qtd',
+    rotulo: 'Aparelhos de ar-condicionado (+1 cada)',
+    quantidade: (d) => ((d.checklist || {}).ar_condicionado === 'sim' ? Math.max(0, Number(d.ar_qtd) || 0) : 0),
+  },
+];
+
 /** Detalhamento e total. */
 export function calcularPontuacao(d) {
   const linhas = [];
@@ -52,6 +61,12 @@ export function calcularPontuacao(d) {
     const pontos = nota * regra.peso;
     total += pontos;
     linhas.push({ item, rotulo: regra.rotulo, nota, peso: regra.peso, pontos });
+  }
+  for (const b of BONUS) {
+    const qtd = b.quantidade(d);
+    if (!qtd) continue;
+    total += qtd;
+    linhas.push({ item: b.item, rotulo: b.rotulo, nota: qtd, peso: 1, pontos: qtd });
   }
   return { total, linhas };
 }
