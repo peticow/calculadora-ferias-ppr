@@ -103,6 +103,23 @@ function validar(array $in): array
                 }
                 $v = $limpo ? json_encode($limpo) : null;
                 break;
+            case 'notas': // nota por item da pontuação (-5 a 5)
+                $limpo = [];
+                foreach ((array)$v as $k => $val) {
+                    $item = (string)$k;
+                    if ((isset(CV_CHECKLIST[$item]) || in_array($item, CV_ITENS_NOTA, true))
+                        && is_numeric($val) && $val >= -5 && $val <= 5) {
+                        $limpo[$item] = (int)$val;
+                    }
+                }
+                $v = $limpo ? json_encode($limpo) : null;
+                break;
+            case 'pontos':
+                if (!is_numeric($v) || abs((float)$v) > 10000) {
+                    cv_erro('Pontuação inválida.');
+                }
+                $v = round((float)$v, 2);
+                break;
         }
         $saida[$campo] = $v;
     }
@@ -144,8 +161,10 @@ function formatar(array $r, array $fotos): array
                 $v = (float)$v;
             } elseif ($tipo === 'int') {
                 $v = (int)$v;
-            } elseif ($tipo === 'json') {
+            } elseif ($tipo === 'json' || $tipo === 'notas') {
                 $v = json_decode($v, true) ?: [];
+            } elseif ($tipo === 'pontos') {
+                $v = (float)$v;
             }
         }
         $out[$campo] = $v;
@@ -153,6 +172,25 @@ function formatar(array $r, array $fotos): array
     if ($out['checklist'] === null) {
         $out['checklist'] = [];
     }
+    if ($out['notas'] === null) {
+        $out['notas'] = [];
+    }
+    // Checklist antigo → atual.
+    $ck = &$out['checklist'];
+    if (($ck['tomadas_127v'] ?? null) === 'sim' && !isset($ck['tomadas'])) {
+        $ck['tomadas'] = 'v127';
+    }
+    if (($ck['garagem_coberta'] ?? null) === 'sim' && $out['garagem'] === null) {
+        $out['garagem'] = 'sim';
+        $out['garagem_coberta'] = 'sim';
+    }
+    if (($ck['ar_condicionado'] ?? null) === 'nao_vi') {
+        unset($ck['ar_condicionado']);
+    }
+    foreach (['tomadas_127v', 'garagem_coberta', 'suite', 'edicula', 'acesso_idoso', 'banheiro_idoso'] as $velho) {
+        unset($ck[$velho]);
+    }
+    unset($ck);
     // Versão antiga do checklist: "Sol da manhã = Sim" vira "Sol = Manhã".
     if (isset($out['checklist']['sol_manha'])) {
         if ($out['checklist']['sol_manha'] === 'sim' && !isset($out['checklist']['sol'])) {
@@ -161,7 +199,10 @@ function formatar(array $r, array $fotos): array
         unset($out['checklist']['sol_manha']);
     }
     // Total mensal: a taxa de lixo é anual, entra dividida por 12.
-    $out['total'] = round((float)$out['aluguel'] + (float)$out['condominio'] + (float)$out['iptu'] + (float)$out['taxa_lixo'] / 12, 2);
+    // Total mensal = aluguel + condomínio + (IPTU + ITMR + seguro, anuais) ÷ 12. Em 2 anos = × 24.
+    $anuais = (float)$out['iptu_ano'] + (float)$out['taxa_lixo'] + (float)$out['seguro_ano'];
+    $out['total'] = round((float)$out['aluguel'] + (float)$out['condominio'] + $anuais / 12, 2);
+    $out['total_2anos'] = round(((float)$out['aluguel'] + (float)$out['condominio']) * 24 + $anuais * 2, 2);
     $out['fotos'] = $fotos;
     $capaId = $r['capa_foto_id'] !== null ? (int)$r['capa_foto_id'] : null;
     $capa = null;
@@ -502,19 +543,30 @@ function exportar(string $formato): void
             'endereco' => $i['endereco'],
             'aluguel' => $i['aluguel'],
             'condominio' => $i['condominio'],
-            'iptu' => $i['iptu'],
-            'taxa_lixo_ano' => $i['taxa_lixo'],
+            'iptu_ano' => $i['iptu_ano'],
+            'itmr_ano' => $i['taxa_lixo'],
+            'seguro_residencial_ano' => $i['seguro_ano'],
             'total_mensal' => $i['total'],
+            'total_2_anos' => $i['total_2anos'],
+            'caucao_alugueis' => $i['caucao_alugueis'],
+            'indice_reajuste' => $i['indice_reajuste'],
+            'rescisao_apos_12_meses' => CV_ENUMS['rescisao_12m'][$i['rescisao_12m']] ?? '',
             'quartos' => $i['quartos'], 'suites' => $i['suites'], 'banheiros' => $i['banheiros'],
-            'vagas' => $i['vagas'], 'area_m2' => $i['area'],
+            'area_m2' => $i['area'],
+            'garagem' => CV_ENUMS['garagem'][$i['garagem']] ?? '',
+            'garagem_coberta' => CV_ENUMS['garagem_coberta'][$i['garagem_coberta']] ?? '',
+            'garagem_carros' => $i['vagas'],
             'andar' => $i['andar'],
             'elevador' => CV_ENUMS['elevador'][$i['elevador']] ?? '',
             'mobiliado' => CV_ENUMS['mobiliado'][$i['mobiliado']] ?? '',
             'checklist' => $check,
+            'ar_condicionado_qtd' => $i['ar_qtd'],
+            'pontos_ar_qtd' => $i['pontos_ar_qtd'],
             'minutos_ate_terminal' => $i['minutos_terminal'],
             'km_ate_terminal' => $i['km_terminal'],
             'visita_em' => $i['visita_em'] ? str_replace('T', ' ', $i['visita_em']) : null,
-            'nota' => $i['nota'],
+            'pontuacao' => $i['pontuacao'],
+            'notas_por_item' => $i['notas'],
             'motivo_descarte' => $i['motivo_descarte'],
             'corretor' => $i['corretor'], 'imobiliaria' => $i['imobiliaria'], 'whatsapp' => $i['whatsapp'],
             'link_anuncio' => $i['link'],
@@ -533,21 +585,30 @@ function exportar(string $formato): void
         header("Content-Disposition: attachment; filename=\"caderno-visitas-$data.csv\"");
         $out = fopen('php://output', 'w');
         fwrite($out, "\xEF\xBB\xBF"); // BOM: acentos certos no Excel
-        $cab = ['Código', 'Prioridade', 'Status', 'Tipo', 'Bairro', 'Endereço', 'Aluguel', 'Condomínio', 'IPTU', 'Taxa de lixo (ano)',
-            'Total mensal', 'Quartos', 'Suítes', 'Banheiros', 'Vagas', 'Área (m²)', 'Andar', 'Elevador', 'Mobiliado'];
-        $cab = array_merge($cab, array_values(CV_CHECKLIST), ['Minutos até o terminal (HGT Aracruz)', 'Km até o terminal', 'Visita em', 'Nota',
+        $cab = ['Código', 'Prioridade', 'Pontuação', 'Status', 'Tipo', 'Bairro', 'Endereço', 'Aluguel/mês', 'Condomínio/mês',
+            'IPTU/ano', 'ITMR/ano', 'Seguro residencial/ano', 'Total mensal', 'Total em 2 anos', 'Caução (aluguéis)',
+            'Índice de reajuste', 'Rescisão após 12 meses', 'Quartos', 'Suítes', 'Banheiros', 'Área (m²)', 'Andar', 'Elevador',
+            'Mobiliado', 'Garagem', 'Garagem coberta', 'Carros na garagem'];
+        $cab = array_merge($cab, array_values(CV_CHECKLIST), ['Qtd. ar-condicionado', 'Qtd. pontos de ar',
+            'Minutos até o terminal (HGT Aracruz)', 'Km até o terminal', 'Visita em',
             'Motivo do descarte', 'Corretor', 'Imobiliária', 'WhatsApp', 'Link do anúncio', 'Link do Maps',
             'Anotações', 'Fotos', 'Vídeos', 'Criado em', 'Atualizado em']);
         fputcsv($out, $cab, ';', '"', '');
         $num = fn($v) => $v === null ? '' : number_format((float)$v, 2, ',', '');
         foreach ($saida as $s) {
-            $linha = [$s['codigo'], $s['prioridade'], $s['status'], $s['tipo'], $s['bairro'], $s['endereco'],
-                $num($s['aluguel']), $num($s['condominio']), $num($s['iptu']), $num($s['taxa_lixo_ano']), $num($s['total_mensal']),
-                $s['quartos'], $s['suites'], $s['banheiros'], $s['vagas'],
-                $s['area_m2'] === null ? '' : $num($s['area_m2']), $s['andar'], $s['elevador'], $s['mobiliado']];
-            $linha = array_merge($linha, array_values($s['checklist']), [$s['minutos_ate_terminal'],
+            $linha = [$s['codigo'], $s['prioridade'], $s['pontuacao'] === null ? '' : str_replace('.', ',', (string)$s['pontuacao']),
+                $s['status'], $s['tipo'], $s['bairro'], $s['endereco'],
+                $num($s['aluguel']), $num($s['condominio']), $num($s['iptu_ano']), $num($s['itmr_ano']),
+                $num($s['seguro_residencial_ano']), $num($s['total_mensal']), $num($s['total_2_anos']),
+                $s['caucao_alugueis'] === null ? '' : str_replace('.', ',', (string)$s['caucao_alugueis']),
+                $s['indice_reajuste'], $s['rescisao_apos_12_meses'],
+                $s['quartos'], $s['suites'], $s['banheiros'],
+                $s['area_m2'] === null ? '' : $num($s['area_m2']), $s['andar'], $s['elevador'], $s['mobiliado'],
+                $s['garagem'], $s['garagem_coberta'], $s['garagem_carros']];
+            $linha = array_merge($linha, array_values($s['checklist']), [$s['ar_condicionado_qtd'], $s['pontos_ar_qtd'],
+                $s['minutos_ate_terminal'],
                 $s['km_ate_terminal'] === null ? '' : number_format((float)$s['km_ate_terminal'], 1, ',', ''), $s['visita_em'],
-                $s['nota'], $s['motivo_descarte'], $s['corretor'], $s['imobiliaria'], $s['whatsapp'],
+                $s['motivo_descarte'], $s['corretor'], $s['imobiliaria'], $s['whatsapp'],
                 $s['link_anuncio'], $s['link_maps'], $s['anotacoes'], implode(' | ', $s['fotos']), implode(' | ', $s['videos']),
                 $s['criado_em'], $s['atualizado_em']]);
             // Evita que o Excel interprete células iniciadas por = + - @ como fórmula.

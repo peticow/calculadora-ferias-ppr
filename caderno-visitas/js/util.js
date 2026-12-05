@@ -2,17 +2,20 @@
 
 export const TIPOS = {
   casa_edicula: 'Casa com edícula/quarto externo',
-  casa: 'Casa',
+  casa: 'Casa térrea',
+  casa_cima: 'Casa de cima',
   apto_baixo: 'Apto térreo ou 1º andar',
   apto_alto: 'Apto outros andares',
 };
 export const TIPO_CURTO = {
   casa_edicula: 'Casa c/ edícula',
-  casa: 'Casa',
+  casa: 'Casa térrea',
+  casa_cima: 'Casa de cima',
   apto_baixo: 'Apto térreo/1º',
   apto_alto: 'Apto andar alto',
 };
-export const grupoTipo = (t) => (t === 'casa' || t === 'casa_edicula' ? 'casa' : t ? 'apto' : '');
+// Para o filtro: as três casas contam como "Casa"; os dois aptos, como "Apto".
+export const grupoTipo = (t) => (['casa', 'casa_edicula', 'casa_cima'].includes(t) ? 'casa' : t ? 'apto' : '');
 
 export const STATUS = {
   a_visitar: 'A visitar',
@@ -23,25 +26,31 @@ export const STATUS = {
   fechado: 'Fechado',
 };
 
+// Garagem tem campos próprios (sim/não, coberta, carros) e fica fora deste objeto.
 export const CHECKLIST = {
-  suite: 'Suíte',
-  garagem_coberta: 'Garagem coberta',
-  edicula: 'Edícula ou quarto externo',
-  acesso_idoso: 'Acesso sem degraus para idoso',
-  banheiro_idoso: 'Banheiro adaptável para idoso',
-  tomadas_127v: 'Tomadas e voltagem 127V ok',
-  ar_condicionado: 'Ar-condicionado ou pontos de ar',
+  tomadas: 'Tomadas',
+  ar_condicionado: 'Ar-condicionado',
+  pontos_ar: 'Pontos de instalação para ar-condicionado',
   sol: 'Sol',
   rua_silenciosa: 'Rua silenciosa',
   sem_umidade: 'Sem umidade ou infiltração',
   pressao_agua: 'Pressão da água boa',
-  sinal_celular: 'Sinal de celular e internet',
-  rua_segura: 'Rua segura',
+  sinal_celular: 'Sinal de celular e internet móvel',
+  internet_cabo: 'Internet a cabo',
+  rua_segura: 'Sensação de segurança na região',
 };
 
 // Opções de cada item do checklist (padrão: Sim / Não / Não vi).
-const SIM_NAO = { sim: 'Sim', nao: 'Não', nao_vi: 'Não vi' };
-export const opcoesCheck = (item) => (item === 'sol' ? { manha: 'Manhã', tarde: 'Tarde', nao_vi: 'Não vi' } : SIM_NAO);
+const SIM_NAO_NAOVI = { sim: 'Sim', nao: 'Não', nao_vi: 'Não vi' };
+const OPCOES_CHECK = {
+  tomadas: { v127: '127V', v220: '220V', nao_vi: 'Não vi' },
+  ar_condicionado: { sim: 'Sim', nao: 'Não' },
+  pontos_ar: { sim: 'Sim', nao: 'Não' },
+  sol: { manha: 'Manhã', tarde: 'Tarde', nao_vi: 'Não vi' },
+};
+export const opcoesCheck = (item) => OPCOES_CHECK[item] || SIM_NAO_NAOVI;
+// Itens cujas opções não são "bom/ruim" (botão marcado fica laranja, não verde/vermelho).
+export const CHECK_NEUTRO = ['tomadas', 'sol'];
 
 export const LIMITE_ALUGUEL = 4200;
 

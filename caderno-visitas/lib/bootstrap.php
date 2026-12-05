@@ -24,7 +24,11 @@ function cv_tipo_arquivo(string $arquivo): string
 const CV_CAMPOS = [
     'link' => 'url', 'corretor' => 'text', 'imobiliaria' => 'text', 'whatsapp' => 'text',
     'tipo' => 'enum', 'endereco' => 'text', 'bairro' => 'text',
-    'aluguel' => 'num', 'condominio' => 'num', 'iptu' => 'num', 'taxa_lixo' => 'num',
+    // iptu (mensal) é legado: o IPTU agora é anual (iptu_ano). taxa_lixo = ITMR anual.
+    'aluguel' => 'num', 'condominio' => 'num', 'iptu' => 'num', 'iptu_ano' => 'num', 'taxa_lixo' => 'num',
+    'seguro_ano' => 'num', 'caucao_alugueis' => 'num', 'indice_reajuste' => 'text', 'rescisao_12m' => 'enum',
+    'garagem' => 'enum', 'garagem_coberta' => 'enum', 'ar_qtd' => 'int', 'pontos_ar_qtd' => 'int',
+    'notas' => 'notas', 'pontuacao' => 'pontos',
     'quartos' => 'int', 'suites' => 'int', 'banheiros' => 'int', 'vagas' => 'int',
     'area' => 'num', 'andar' => 'int', 'elevador' => 'enum', 'mobiliado' => 'enum',
     'maps_link' => 'url', 'checklist' => 'json', 'minutos_terminal' => 'int', 'km_terminal' => 'num',
@@ -34,7 +38,8 @@ const CV_CAMPOS = [
 
 const CV_TIPOS = [
     'casa_edicula' => 'Casa com edícula/quarto externo',
-    'casa' => 'Casa',
+    'casa' => 'Casa térrea',
+    'casa_cima' => 'Casa de cima',
     'apto_baixo' => 'Apto térreo ou 1º andar',
     'apto_alto' => 'Apto outros andares',
 ];
@@ -47,25 +52,33 @@ const CV_ENUMS = [
     'status' => CV_STATUS,
     'elevador' => ['sim' => 'Sim', 'nao' => 'Não'],
     'mobiliado' => ['nao' => 'Não', 'semi' => 'Semi', 'sim' => 'Sim'],
+    'rescisao_12m' => ['sim' => 'Sim', 'nao' => 'Não'],
+    'garagem' => ['sim' => 'Sim', 'nao' => 'Não'],
+    'garagem_coberta' => ['sim' => 'Sim', 'nao' => 'Não'],
 ];
+// Garagem fica em colunas próprias (garagem, garagem_coberta, vagas).
 const CV_CHECKLIST = [
-    'suite' => 'Suíte',
-    'garagem_coberta' => 'Garagem coberta',
-    'edicula' => 'Edícula ou quarto externo',
-    'acesso_idoso' => 'Acesso sem degraus para idoso',
-    'banheiro_idoso' => 'Banheiro adaptável para idoso',
-    'tomadas_127v' => 'Tomadas e voltagem 127V ok',
-    'ar_condicionado' => 'Ar-condicionado ou pontos de ar',
+    'tomadas' => 'Tomadas',
+    'ar_condicionado' => 'Ar-condicionado',
+    'pontos_ar' => 'Pontos de instalação para ar-condicionado',
     'sol' => 'Sol',
     'rua_silenciosa' => 'Rua silenciosa',
     'sem_umidade' => 'Sem umidade ou infiltração',
     'pressao_agua' => 'Pressão da água boa',
-    'sinal_celular' => 'Sinal de celular e internet',
-    'rua_segura' => 'Rua segura',
+    'sinal_celular' => 'Sinal de celular e internet móvel',
+    'internet_cabo' => 'Internet a cabo',
+    'rua_segura' => 'Sensação de segurança na região',
 ];
+// Itens que recebem nota (pontuação): os do checklist mais estes.
+const CV_ITENS_NOTA = ['tipo', 'total_2anos', 'comodos', 'mobiliado', 'localizacao', 'garagem'];
 const CV_CHECK_VALORES = ['sim' => 'Sim', 'nao' => 'Não', 'nao_vi' => 'Não vi'];
 // Itens com opções próprias (os demais usam Sim / Não / Não vi).
-const CV_CHECK_OPCOES = ['sol' => ['manha' => 'Manhã', 'tarde' => 'Tarde', 'nao_vi' => 'Não vi']];
+const CV_CHECK_OPCOES = [
+    'sol' => ['manha' => 'Manhã', 'tarde' => 'Tarde', 'nao_vi' => 'Não vi'],
+    'tomadas' => ['v127' => '127V', 'v220' => '220V', 'nao_vi' => 'Não vi'],
+    'ar_condicionado' => ['sim' => 'Sim', 'nao' => 'Não'],
+    'pontos_ar' => ['sim' => 'Sim', 'nao' => 'Não'],
+];
 
 function cv_check_opcoes(string $item): array
 {
@@ -130,6 +143,7 @@ function cv_migrar(PDO $pdo, string $driver): void
     $tipos = [
         'url' => 'TEXT', 'text' => 'TEXT', 'longtext' => $my ? 'MEDIUMTEXT' : 'TEXT',
         'enum' => 'VARCHAR(30)', 'num' => $my ? 'DOUBLE' : 'REAL', 'int' => 'INTEGER', 'json' => 'TEXT',
+        'notas' => 'TEXT', 'pontos' => $my ? 'DOUBLE' : 'REAL',
     ];
     $cols = [];
     foreach (CV_CAMPOS as $nome => $tipo) {
@@ -183,6 +197,12 @@ function cv_migrar(PDO $pdo, string $driver): void
         ip VARCHAR(64) NOT NULL,
         momento INTEGER NOT NULL
     )$sufixo");
+    // Migração única: o IPTU passou de mensal para anual.
+    $st = $pdo->query("SELECT COUNT(*) FROM meta WHERE chave = 'migr_iptu_ano'");
+    if (!(int)$st->fetchColumn()) {
+        $pdo->exec('UPDATE imoveis SET iptu_ano = ROUND(iptu * 12, 2) WHERE iptu IS NOT NULL AND iptu_ano IS NULL');
+        $pdo->exec("INSERT INTO meta (chave, valor) VALUES ('migr_iptu_ano', '1')");
+    }
 }
 
 function cv_agora(): string

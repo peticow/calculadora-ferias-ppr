@@ -3,7 +3,8 @@ import { api, definirAoDeslogar } from './api.js';
 import { estado, carregarImoveis, guardarCache } from './estado.js';
 import { listarFila, enviarPendentes } from './fotos.js';
 import { abrirFicha } from './ficha.js';
-import { $, $$, esc, reais, estrelas, chipStatus, toast, TIPO_CURTO, grupoTipo, LIMITE_ALUGUEL } from './util.js';
+import { $, $$, esc, reais, chipStatus, toast, TIPO_CURTO, grupoTipo, LIMITE_ALUGUEL } from './util.js';
+import { fmtPontos } from './pontuacao.js';
 
 const app = $('#app');
 let logado = null; // null = ainda não sabemos
@@ -104,7 +105,7 @@ function cartao(im) {
         <div class="bairro">${esc(im.bairro || 'Bairro não informado')}</div>
         <div class="valor ${caro ? 'caro' : ''}">${im.total ? reais(im.total) + '<small>/mês</small>' : '<small>Valor não informado</small>'}</div>
         ${im.corretor ? `<div class="corretor">${esc(im.corretor)}</div>` : ''}
-        <div class="l5">${chipStatus(im.status)}${estrelas(im.nota)}</div>
+        <div class="l5">${chipStatus(im.status)}${im.pontuacao != null ? `<span class="chip-pont ${im.pontuacao < 0 ? 'neg' : ''}">${fmtPontos(im.pontuacao)} pts</span>` : ''}</div>
       </div>
       <button type="button" class="alca" aria-label="Arrastar ${esc(im.codigo)} para reordenar">
         <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></g></svg>

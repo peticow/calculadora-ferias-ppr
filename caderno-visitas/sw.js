@@ -1,9 +1,9 @@
 // Service worker: abre o app mesmo sem sinal. API nunca vai para o cache.
-const CACHE = 'cv-v2';
+const CACHE = 'cv-v3';
 const SORTABLE = 'https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js';
 const CASCA = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/api.js', 'js/estado.js', 'js/ficha.js', 'js/fotos.js', 'js/util.js',
+  'js/app.js', 'js/api.js', 'js/estado.js', 'js/ficha.js', 'js/fotos.js', 'js/util.js', 'js/pontuacao.js',
   'icons/icon.svg', 'icons/icon-192.png',
 ];
 

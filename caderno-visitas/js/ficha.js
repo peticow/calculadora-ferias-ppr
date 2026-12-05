@@ -4,14 +4,26 @@ import { estado, carregarImoveis, substituirImovel, removerImovel } from './esta
 import { comprimir, enfileirar, listarFila, removerDaFila, vincularNovas, enviarPendentes, progressoVideo, VIDEO_MAX } from './fotos.js';
 import {
   $, $$, esc, reais, numBR, lerDinheiro, ehLink, linkWhats, normalizarLink, normalizarEndereco,
-  debounce, toast, confirmar, TIPOS, STATUS, CHECKLIST, LIMITE_ALUGUEL, grupoTipo, opcoesCheck,
+  debounce, toast, confirmar, TIPOS, STATUS, CHECKLIST, CHECK_NEUTRO, LIMITE_ALUGUEL, grupoTipo, opcoesCheck,
 } from './util.js';
+import { ITENS_NOTA, notaAuto, notaItem, opcoesNota, calcularPontuacao, fmtPontos } from './pontuacao.js';
 
-const CAMPOS_TEXTO = ['link', 'corretor', 'imobiliaria', 'whatsapp', 'endereco', 'bairro', 'maps_link', 'visita_em', 'motivo_descarte', 'anotacoes'];
-const CAMPOS_DINHEIRO = ['aluguel', 'condominio', 'iptu', 'taxa_lixo', 'area', 'km_terminal'];
-const VALORES = ['aluguel', 'condominio', 'iptu', 'taxa_lixo'];
-const CAMPOS_INTEIROS = ['quartos', 'suites', 'banheiros', 'vagas', 'andar', 'minutos_terminal'];
-const CAMPOS_RADIO = ['tipo', 'elevador', 'mobiliado', 'status'];
+const CAMPOS_TEXTO = ['link', 'corretor', 'imobiliaria', 'whatsapp', 'endereco', 'bairro', 'maps_link', 'visita_em', 'motivo_descarte', 'anotacoes', 'indice_reajuste'];
+const VALORES = ['aluguel', 'condominio', 'iptu_ano', 'taxa_lixo', 'seguro_ano']; // em R$
+const CAMPOS_DINHEIRO = [...VALORES, 'area', 'km_terminal', 'caucao_alugueis'];
+const CAMPOS_INTEIROS = ['quartos', 'suites', 'banheiros', 'vagas', 'andar', 'minutos_terminal', 'ar_qtd', 'pontos_ar_qtd'];
+const CAMPOS_RADIO = ['tipo', 'elevador', 'mobiliado', 'status', 'rescisao_12m', 'garagem', 'garagem_coberta'];
+const SIM_NAO = { sim: 'Sim', nao: 'Não' };
+
+// Velocidade dos vídeos no visualizador (vale para o app todo enquanto ele estiver aberto).
+let velocidadeVideo = 1;
+const fmtVel = (v) => v.toFixed(1).replace('.', ',') + 'x';
+
+/** Botão pequeno com a nota do item (toque para escolher). */
+const notaBtn = (item) =>
+  `<button type="button" class="nota-item" data-nota="${item}" aria-label="Nota: ${esc(ITENS_NOTA[item].rotulo)}"><b>–</b><small>×${ITENS_NOTA[item].peso}</small></button>`;
+const rotuloNota = (texto, item) => `<div class="rotulo-nota"><span>${texto}</span>${notaBtn(item)}</div>`;
+const numero = (nome, rotulo) => campo(nome, rotulo, 'type="number" inputmode="numeric" min="0"');
 
 const unicos = (campo) =>
   [...new Set(estado.imoveis.map((i) => (i[campo] || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
@@ -90,29 +102,45 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
 
       <section class="bloco">
         <h2>Imóvel</h2>
-        <div class="campo"><span>Tipo</span>${radios('tipo', TIPOS, 'grade2')}</div>
+        <div class="campo">${rotuloNota('Tipo', 'tipo')}${radios('tipo', TIPOS, 'grade2 tipos')}</div>
         ${campo('endereco', 'Endereço', 'autocapitalize="words"')}
         ${campo('bairro', 'Bairro', 'list="dl-bairro" autocapitalize="words"')}
+        <div class="campo">
+          ${rotuloNota('Quartos, suítes e banheiros', 'comodos')}
+          <div class="grade2c igual">
+            ${numero('quartos', 'Quartos')}
+            ${numero('suites', 'Suítes')}
+            ${numero('banheiros', 'Banheiros')}
+            ${campo('area', 'Área (m²)', 'inputmode="decimal"')}
+          </div>
+        </div>
+        <div class="so-apto grade2c">
+          ${numero('andar', 'Andar')}
+          <div class="campo"><span>Elevador</span>${radios('elevador', SIM_NAO)}</div>
+        </div>
+        <div class="campo">${rotuloNota('Mobiliado', 'mobiliado')}${radios('mobiliado', { nao: 'Não', semi: 'Semi', sim: 'Sim' })}</div>
+      </section>
+
+      <section class="bloco">
+        <h2>Valores</h2>
         <div class="grade2c igual">
           ${campo('aluguel', 'Aluguel/mês (R$)', 'inputmode="decimal" class="dinheiro"')}
           ${campo('condominio', 'Condomínio/mês', 'inputmode="decimal" class="dinheiro"')}
-          ${campo('iptu', 'IPTU/mês', 'inputmode="decimal" class="dinheiro"')}
-          ${campo('taxa_lixo', 'Taxa de lixo/ano', 'inputmode="decimal" class="dinheiro"')}
+          ${campo('iptu_ano', 'IPTU/ano', 'inputmode="decimal" class="dinheiro"')}
+          ${campo('taxa_lixo', 'ITMR/ano', 'inputmode="decimal" class="dinheiro"')}
+          ${campo('seguro_ano', 'Seguro residencial/ano', 'inputmode="decimal" class="dinheiro"')}
+          ${campo('caucao_alugueis', 'Caução (nº de aluguéis)', 'inputmode="decimal"')}
         </div>
         <p class="alerta-caro" id="alerta-caro" hidden>Aluguel acima de ${reais(LIMITE_ALUGUEL)}</p>
+        <p class="dica" id="caucao-valor" hidden></p>
+        ${campo('indice_reajuste', 'Índice de reajuste', 'list="dl-indice" placeholder="IGP-M, IPCA…"')}
+        <div class="campo"><span>Rescisão após 12 meses?</span>${radios('rescisao_12m', SIM_NAO)}</div>
         <div class="total" id="total"></div>
-        <div class="grade3">
-          ${campo('quartos', 'Quartos', 'type="number" inputmode="numeric" min="0"')}
-          ${campo('suites', 'Suítes', 'type="number" inputmode="numeric" min="0"')}
-          ${campo('banheiros', 'Banheiros', 'type="number" inputmode="numeric" min="0"')}
-          ${campo('vagas', 'Vagas', 'type="number" inputmode="numeric" min="0"')}
-          ${campo('area', 'Área (m²)', 'inputmode="decimal"')}
+        <div class="total total2">
+          <span>Total em 2 anos<small>24 × mensais + 2 × anuais</small></span>
+          <b id="total2"></b>
+          ${notaBtn('total_2anos')}
         </div>
-        <div class="so-apto grade2c">
-          ${campo('andar', 'Andar', 'type="number" inputmode="numeric" min="0"')}
-          <div class="campo"><span>Elevador</span>${radios('elevador', { sim: 'Sim', nao: 'Não' })}</div>
-        </div>
-        <div class="campo"><span>Mobiliado</span>${radios('mobiliado', { nao: 'Não', semi: 'Semi', sim: 'Sim' })}</div>
       </section>
 
       <section class="bloco">
@@ -131,6 +159,7 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
           </div>
           <p class="dica" id="status-terminal">Calcula sozinho ao colar o link do Maps.</p>
         </div>
+        <div class="nota-secao">${rotuloNota('Nota da localização (inclui a distância do trabalho)', 'localizacao')}</div>
       </section>
 
       <section class="bloco">
@@ -147,9 +176,22 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
       <section class="bloco">
         <h2>Checklist da visita</h2>
         <div class="checklist">
+          <div class="item-check">
+            ${rotuloNota('Garagem', 'garagem')}
+            ${radios('garagem', SIM_NAO, 'tri')}
+            <div class="so-garagem grade2c">
+              <div class="campo"><span>Coberta?</span>${radios('garagem_coberta', SIM_NAO, 'tri')}</div>
+              ${numero('vagas', 'Quantos carros')}
+            </div>
+          </div>
           ${Object.entries(CHECKLIST)
             .map(
-              ([k, r]) => `<div class="item-check"><span>${esc(r)}</span>${radios('ck_' + k, opcoesCheck(k), k === 'sol' ? 'tri neutro' : 'tri')}</div>`,
+              ([k, r]) => `<div class="item-check">
+                ${rotuloNota(esc(r), k)}
+                ${radios('ck_' + k, opcoesCheck(k), CHECK_NEUTRO.includes(k) ? 'tri neutro' : 'tri')}
+                ${k === 'ar_condicionado' ? `<div class="qtd so-ar">${numero('ar_qtd', 'Quantidade de aparelhos')}</div>` : ''}
+                ${k === 'pontos_ar' ? `<div class="qtd so-pontos-ar">${numero('pontos_ar_qtd', 'Quantidade de pontos')}</div>` : ''}
+              </div>`,
             )
             .join('')}
         </div>
@@ -159,12 +201,15 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
         <h2>Avaliação</h2>
         <div class="campo"><span>Status</span>${radios('status', STATUS, 'chips-status')}</div>
         ${campo('visita_em', 'Data e hora da visita', 'type="datetime-local"')}
-        <div class="campo"><span>Nota</span>
-          <div class="nota" id="nota" role="radiogroup" aria-label="Nota">
-            ${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-n="${n}" aria-label="${n} estrela${n > 1 ? 's' : ''}">★</button>`).join('')}
-          </div>
-        </div>
         <label class="campo so-descarte"><span>Motivo do descarte</span><textarea name="motivo_descarte" rows="2"></textarea></label>
+        <div class="pontuacao">
+          <div class="pont-total"><span>Pontuação do imóvel</span><b id="pont-total">0</b></div>
+          <details>
+            <summary>Ver cálculo</summary>
+            <table id="pont-tabela"></table>
+          </details>
+          <p class="dica">A nota de cada item aparece ao lado dele: vem da resposta marcada e pode ser trocada tocando nela. Pontos = nota × peso.</p>
+        </div>
       </section>
 
       <section class="bloco">
@@ -179,6 +224,7 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
 
       <datalist id="dl-bairro">${unicos('bairro').map((b) => `<option value="${esc(b)}">`).join('')}</datalist>
       <datalist id="dl-corretor">${unicos('corretor').map((b) => `<option value="${esc(b)}">`).join('')}</datalist>
+      <datalist id="dl-indice">${['IGP-M', 'IPCA', 'INPC', 'IVAR'].map((x) => `<option value="${x}">`).join('')}</datalist>
       <datalist id="dl-imobiliaria">${unicos('imobiliaria').map((b) => `<option value="${esc(b)}">`).join('')}</datalist>
     </form>
     <div class="barra-acoes">
@@ -190,18 +236,20 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
   const el = (nome) => form.elements[nome];
 
   // ── Preenche ──
-  let nota = Number(valores.nota) || 0;
+  let notas = {}; // notas escolhidas à mão, por item
+  const decimal = (n) => (n == null || n === '' ? '' : String(n).replace('.', ','));
   function preencher(v) {
     CAMPOS_TEXTO.forEach((c) => (el(c).value = v[c] ?? ''));
     VALORES.forEach((c) => (el(c).value = numBR(v[c])));
-    el('area').value = v.area == null || v.area === '' ? '' : String(v.area).replace('.', ',');
-    el('km_terminal').value = v.km_terminal == null || v.km_terminal === '' ? '' : String(v.km_terminal).replace('.', ',');
+    ['area', 'km_terminal', 'caucao_alugueis'].forEach((c) => (el(c).value = decimal(v[c])));
     CAMPOS_INTEIROS.forEach((c) => (el(c).value = v[c] ?? ''));
-    CAMPOS_RADIO.forEach((c) => $$(`input[name="${c}"]`, form).forEach((r) => (r.checked = r.value === v[c])));
+    // Cadastros antigos tinham só "Vagas": se havia vaga, há garagem.
+    const garagem = v.garagem ?? (Number(v.vagas) > 0 ? 'sim' : null);
+    CAMPOS_RADIO.forEach((c) => $$(`input[name="${c}"]`, form).forEach((r) => (r.checked = r.value === (c === 'garagem' ? garagem : v[c]))));
     Object.keys(CHECKLIST).forEach((k) =>
       $$(`input[name="ck_${k}"]`, form).forEach((r) => (r.checked = r.value === (v.checklist || {})[k])),
     );
-    nota = Number(v.nota) || 0;
+    notas = { ...(v.notas || {}) };
     atualizarTudo();
   }
 
@@ -221,31 +269,42 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
       const v = $(`input[name="ck_${k}"]:checked`, form)?.value;
       if (v) d.checklist[k] = v;
     });
-    d.nota = nota || null;
     if (grupoTipo(d.tipo) !== 'apto') {
       d.andar = null;
       d.elevador = null;
     }
+    if (d.garagem === 'nao') {
+      d.garagem_coberta = null;
+      d.vagas = null;
+    }
+    if (d.checklist.ar_condicionado === 'nao') d.ar_qtd = null;
+    if (d.checklist.pontos_ar === 'nao') d.pontos_ar_qtd = null;
     if (d.status !== 'descartado') d.motivo_descarte = null;
+    d.notas = { ...notas };
+    d.pontuacao = calcularPontuacao(d).total;
     return d;
   }
 
   // ── Campos calculados e condicionais ──
   function atualizarTudo() {
     const d = coletar();
-    const total = (d.aluguel || 0) + (d.condominio || 0) + (d.iptu || 0) + (d.taxa_lixo || 0) / 12;
-    $('#total').innerHTML = `<span>Total mensal${d.taxa_lixo ? '<small>inclui lixo ÷ 12</small>' : ''}</span><b>${reais(total)}</b>`;
+    const mensais = (d.aluguel || 0) + (d.condominio || 0);
+    const anuais = (d.iptu_ano || 0) + (d.taxa_lixo || 0) + (d.seguro_ano || 0);
+    $('#total').innerHTML = `<span>Total mensal${anuais ? '<small>inclui IPTU, ITMR e seguro ÷ 12</small>' : ''}</span><b>${reais(mensais + anuais / 12)}</b>`;
+    $('#total2').textContent = reais(mensais * 24 + anuais * 2);
     const caro = (d.aluguel || 0) > LIMITE_ALUGUEL;
     el('aluguel').classList.toggle('alerta', caro);
     $('#total').classList.toggle('caro', caro);
     $('#alerta-caro').hidden = !caro;
+    const caucao = $('#caucao-valor');
+    caucao.hidden = !(d.caucao_alugueis && d.aluguel);
+    caucao.textContent = caucao.hidden ? '' : `Caução: ${decimal(d.caucao_alugueis)} × aluguel = ${reais(d.caucao_alugueis * d.aluguel)}`;
     form.classList.toggle('eh-apto', grupoTipo(d.tipo) === 'apto');
     form.classList.toggle('eh-descarte', d.status === 'descartado');
-    $$('#nota button').forEach((b) => {
-      const ativo = Number(b.dataset.n) <= nota;
-      b.classList.toggle('ativa', ativo);
-      b.setAttribute('aria-checked', String(Number(b.dataset.n) === nota));
-    });
+    form.classList.toggle('tem-garagem', d.garagem === 'sim');
+    form.classList.toggle('tem-ar', d.checklist.ar_condicionado === 'sim');
+    form.classList.toggle('tem-pontos-ar', d.checklist.pontos_ar === 'sim');
+    desenharNotas(d);
     verificarDuplicados(d);
   }
 
@@ -309,13 +368,74 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
     desenharGaleria();
   };
 
-  // ── Nota ──
-  $('#nota').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    const n = Number(b.dataset.n);
-    nota = nota === n ? 0 : n;
-    mudou();
+  // ── Notas e pontuação ──
+  function desenharNotas(d) {
+    $$('[data-nota]', app).forEach((b) => {
+      const item = b.dataset.nota;
+      const n = notaItem(item, d);
+      b.querySelector('b').textContent = n === null ? '–' : fmtPontos(n);
+      b.classList.toggle('vazia', n === null);
+      b.classList.toggle('manual', notas[item] != null);
+      b.classList.toggle('neg', n !== null && n < 0);
+    });
+    const { total, linhas } = calcularPontuacao(d);
+    const t = $('#pont-total');
+    t.textContent = `${fmtPontos(total)} pts`;
+    t.classList.toggle('neg', total < 0);
+    $('#pont-tabela').innerHTML = linhas.length
+      ? `<tr><th>Item</th><th>Nota</th><th>Peso</th><th>Pontos</th></tr>` +
+        linhas
+          .map((l) => `<tr><td>${esc(l.rotulo)}</td><td>${fmtPontos(l.nota)}</td><td>×${l.peso}</td><td class="${l.pontos < 0 ? 'neg' : ''}">${fmtPontos(l.pontos)}</td></tr>`)
+          .join('') +
+        `<tr class="soma"><td colspan="3">Total</td><td>${fmtPontos(total)}</td></tr>`
+      : '<tr><td>Nenhum item com nota ainda.</td></tr>';
+  }
+
+  function abrirSeletorNota(item) {
+    const regra = ITENS_NOTA[item];
+    const d = coletar();
+    const auto = notaAuto(item, d);
+    const atual = notaItem(item, d);
+    const fundo = document.createElement('div');
+    fundo.className = 'modal-fundo';
+    fundo.innerHTML = `
+      <div class="modal seletor-nota" role="dialog" aria-modal="true" aria-labelledby="sn-t">
+        <h2 id="sn-t">${esc(regra.rotulo)}</h2>
+        <p>Peso ${regra.peso}: cada ponto de nota vale ${regra.peso} na pontuação.${
+          auto !== undefined ? ` Pela resposta marcada, a nota é <b>${fmtPontos(auto)}</b>.` : ''
+        }</p>
+        <div class="grade-notas">${opcoesNota(item)
+          .map((n) => `<button type="button" data-v="${n}" class="${n === atual ? 'atual' : ''} ${n < 0 ? 'neg' : ''}">${fmtPontos(n)}</button>`)
+          .join('')}</div>
+        <div class="modal-acoes">
+          <button type="button" class="btn sec" data-r="0">Cancelar</button>
+          <button type="button" class="btn sec" data-v="auto">${regra.tabela ? 'Usar a da resposta' : 'Sem nota'}</button>
+        </div>
+      </div>`;
+    const fechar = () => fundo.remove();
+    fundo.addEventListener('click', (e) => {
+      if (e.target === fundo || e.target.closest('[data-r]')) return fechar();
+      const b = e.target.closest('[data-v]');
+      if (!b) return;
+      if (b.dataset.v === 'auto') delete notas[item];
+      else notas[item] = Number(b.dataset.v);
+      fechar();
+      mudou();
+    });
+    document.body.appendChild(fundo);
+  }
+  app.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-nota]');
+    if (b) abrirSeletorNota(b.dataset.nota);
+  });
+  // Mudou a resposta de um item: a nota volta a ser a automática dessa resposta.
+  form.addEventListener('change', (e) => {
+    const nome = e.target.name || '';
+    const item = nome.startsWith('ck_') ? nome.slice(3) : nome;
+    if (ITENS_NOTA[item]?.tabela && notas[item] != null) {
+      delete notas[item];
+      atualizarTudo();
+    }
   });
 
   // ── Botões de abrir ──
@@ -569,11 +689,22 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
         .join('')}</div>
       <div class="visor-acoes">
         <button type="button" class="btn claro" data-a="capa">★ Marcar como capa</button>
+        <button type="button" class="vel" data-a="vel" aria-label="Velocidade de reprodução">${fmtVel(velocidadeVideo)}</button>
         <button type="button" class="btn perigo" data-a="excluir">Excluir</button>
       </div>`;
     document.body.appendChild(v);
     document.body.classList.add('travado');
     const trilho = $('.visor-trilho', v);
+    const aplicarVelocidade = () => {
+      $$('video', v).forEach((vid) => {
+        vid.defaultPlaybackRate = velocidadeVideo;
+        vid.playbackRate = velocidadeVideo;
+      });
+      $('[data-a="vel"]', v).textContent = fmtVel(velocidadeVideo);
+    };
+    aplicarVelocidade();
+    // Alguns navegadores voltam a 1x ao carregar o vídeo: reaplica.
+    $$('video', v).forEach((vid) => vid.addEventListener('loadedmetadata', () => (vid.playbackRate = velocidadeVideo)));
     const atual = () => Math.round(trilho.scrollLeft / trilho.clientWidth);
     const atualizarVisor = () => {
       const i = Math.min(atual(), itensGaleria.length - 1);
@@ -583,6 +714,7 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
       const bc = $('[data-a="capa"]', v);
       bc.disabled = f.capa || f.video || f.tipo === 'pendente';
       bc.textContent = f.capa ? '★ É a capa' : f.video ? 'Vídeo (não vira capa)' : f.tipo === 'pendente' ? 'Aguardando envio' : '★ Marcar como capa';
+      $('[data-a="vel"]', v).style.visibility = f.video ? 'visible' : 'hidden';
       // Pausa vídeos que saíram da tela.
       $$('video', v).forEach((vid, k) => k !== i && !vid.paused && vid.pause());
     };
@@ -611,6 +743,12 @@ export async function abrirFicha(app, id, { veioDaLista = false } = {}) {
       const a = e.target.closest('[data-a]')?.dataset.a;
       if (!a) return;
       if (a === 'fechar') return fechar();
+      if (a === 'vel') {
+        // 1,0x → 1,5x → 2,0x → 1,0x …
+        velocidadeVideo = velocidadeVideo === 1 ? 1.5 : velocidadeVideo === 1.5 ? 2 : 1;
+        aplicarVelocidade();
+        return;
+      }
       const f = itensGaleria[atual()];
       if (!f) return;
       if (a === 'capa' && f.tipo === 'servidor') {
